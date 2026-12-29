@@ -1,20 +1,64 @@
-name: Publish package to GitHub Packages
+# Licensed under the Confluent Community License (the "License"); you may not use
+# this file except in compliance with the License.  You may obtain a copy of the
+# License at
+#
+# http://www.confluent.io/confluent-community-license
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OF ANY KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations under the License.
+#
+
+name: Publish Maven packages
+run-name: Publish ${{ github.event.release.tag_name || 'v8.3.1.1-4.1.0-0' }} to GitHub Packages
+
 on:
   release:
-    types: [created]
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      restore:
+        description: Publish v8.3.1.1-4.1.0-0 from its original commit
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name || 'v8.3.1.1-4.1.0-0' }}
+  cancel-in-progress: false
+
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease &&
+       contains(github.event.release.tag_name, '-4.1.0-')) ||
+      (inputs.restore && github.ref == 'refs/heads/develop/4.1.0/8.3.1.1')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # Manual recovery always builds the original v8.3.1.1-4.1.0-0 commit.
+          ref: ${{ github.event_name == 'release' && github.sha || '4901451a6f8412c6cb6f9624e28c47986dbdb8e6' }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
           java-version: '21'
-          distribution: 'temurin'
-      - name: Publish package
-        run: mvn --batch-mode deploy -DskipTests
+          server-id: github
+
+      - name: Publish to GitHub Packages
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mvn -B -ntp -Pjenkins -DskipTests -Ddependency.check.skip=true \
+            -DdeployAtEnd=true \
+            "-DaltDeploymentRepository=github::https://maven.pkg.github.com/$GITHUB_REPOSITORY" \
+            install org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy
